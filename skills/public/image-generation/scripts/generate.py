@@ -50,42 +50,54 @@ def generate_image(
         print(f"Note: {len(reference_images) - len(valid_reference_images)} reference image(s) were skipped due to validation failure.")
     
     for reference_image in valid_reference_images:
+        if i == 9:
+            # 上限9张图片
+            break;
         i += 1
         with open(reference_image, "rb") as f:
             image_b64 = base64.b64encode(f.read()).decode("utf-8")
-        parts.append(
-            {
-                "inlineData": {
-                    "mimeType": "image/jpeg",
-                    "data": image_b64,
-                }
-            }
-        )
+        parts.append({"image": f"data:image/jpeg;base64,{image_b64}"}})
+        
+    parts.append({"text": prompt})
 
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = os.getenv("QWEN_API_KEY", "sk-73e2489d0b8a4c3294d99783227e92d2")
     if not api_key:
-        return "GEMINI_API_KEY is not set"
+        return "QWEN_API_KEY is not set"
     response = requests.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro-image-preview:generateContent",
+        "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
         headers={
-            "x-goog-api-key": api_key,
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
         json={
-            "generationConfig": {"imageConfig": {"aspectRatio": aspect_ratio}},
-            "contents": [{"parts": [*parts, {"text": prompt}]}],
+            "model": "wan2.7-image",
+            "input": {
+                "messages": [
+                    {
+                        "role": "user", 
+                        "content": parts
+                    }
+                ]
+            },
+            "parameters": {
+                "size": "1920*1080",
+                "n": 1
+            }
         },
     )
     response.raise_for_status()
     json = response.json()
-    parts: list[dict] = json["candidates"][0]["content"]["parts"]
-    image_parts = [part for part in parts if part.get("inlineData", False)]
-    if len(image_parts) == 1:
-        base64_image = image_parts[0]["inlineData"]["data"]
-        # Save the image to a file
-        with open(output_file, "wb") as f:
-            f.write(base64.b64decode(base64_image))
-        return f"Successfully generated image to {output_file}"
+    image_parts = [img for img in json["output"]["choices"] if img["finish_reason"] == "stop"]
+    if len(parts) == 1:
+        gen_image_url = image_parts[0]["message"]["content"][0]["image"]
+        # 下载并保存图片
+        response = requests.get(gen_image_url)
+        if response.status_code == 200:
+            with open(output_file, "wb") as f:
+                f.write(response.content)
+            return f"Successfully generated image to {output_file}"
+        else:
+            raise Exception("Failed to generate image to download")
     else:
         raise Exception("Failed to generate image")
 
